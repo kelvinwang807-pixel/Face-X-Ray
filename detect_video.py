@@ -1,4 +1,5 @@
 from HRNet import get_net
+from synthetic_detector import CHECKPOINT, load_combined
 import torch
 from torchvision.transforms import transforms
 import cv2
@@ -15,7 +16,7 @@ detector = dlib.get_frontal_face_detector()
 predictor = dlib.shape_predictor(dlib_model_path)
 
 
-def predict_with_model(image, model, post_function=nn.Softmax(dim=1)):
+def predict_with_model(image, model, post_function=nn.Softmax(dim=1), original_face=None):
     """
     Predicts the label of an input image. Preprocesses the input image and
     casts it to cuda if required
@@ -31,7 +32,9 @@ def predict_with_model(image, model, post_function=nn.Softmax(dim=1)):
 
     # Model prediction
     with torch.no_grad():
-        mask, output = model(preprocessed_image)
+        rgb = cv2.cvtColor(image if original_face is None else original_face, cv2.COLOR_BGR2RGB)
+        synthetic_rgb = transforms.ToTensor()(rgb).unsqueeze(0).to(preprocessed_image.device)
+        mask, output = model(preprocessed_image, synthetic_rgb)
     output = post_function(output)
 
     # Cast to desired
@@ -125,10 +128,11 @@ def test_full_image_network(video_path, model, output_path, start_frame=0, end_f
             x, y, size = get_boundingbox(face, width, height)
             cropped_face = image[y:y + size, x:x + size]
 
+            original_face = cropped_face
             cropped_face = cv2.resize(cropped_face, (256, 256))
 
             # Actual prediction using our model
-            prediction, output, mask = predict_with_model(cropped_face, model)
+            prediction, output, mask = predict_with_model(cropped_face, model, original_face=original_face)
             mask = (mask.detach().cpu().numpy()[0] * 255).astype(np.uint8)
             mask = np.transpose(mask, (1, 2, 0))
             mask = np.repeat(mask, repeats=3, axis=2)
@@ -177,6 +181,7 @@ def main(args):
 
     new_state_dict = load_checkpoint(os.path.join(args.ckpt_dir, 'best_model.pth.tar'), devices)[0]
     net.load_state_dict(new_state_dict)
+    net = load_combined(net, args.synthetic_checkpoint or os.path.join(args.ckpt_dir, CHECKPOINT), devices[0])
     net.eval()
 
     output_path = args.output_dir
@@ -189,6 +194,7 @@ def main(args):
 
 def parse_args():
     parser = argparse.ArgumentParser()
+    parser.add_argument('--synthetic-checkpoint', help='Override the paired EfficientNet checkpoint')
     parser.add_argument('--ckpt_dir', type=str, help='Directory of checkpoint')
     parser.add_argument('-v', '--video', type=str, help='Video to detect')
     parser.add_argument('-o', '--output_dir', type=str, default='./detect_result',

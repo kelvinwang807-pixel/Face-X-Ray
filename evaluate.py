@@ -2,6 +2,7 @@ from torch import nn
 import torch.nn.functional as F
 from dataset import get_test_loader
 from HRNet import get_net
+from synthetic_detector import CHECKPOINT, load_combined
 from tqdm import tqdm
 import argparse
 import time
@@ -98,6 +99,7 @@ def main(args):
     print_logger.info(f'==> Loading best model from {checkpoint_file}')
     new_state_dict, _, _, best_auc, start_epoch = load_checkpoint(checkpoint_file, devices)
     net.load_state_dict(new_state_dict)
+    net = load_combined(net, args.synthetic_checkpoint or os.path.join(args.ckpt_dir, CHECKPOINT), devices[0])
     print_logger.info(f'==> Loading best model success, best AUC:{best_auc:.3f}, epoch:{start_epoch - 1}')
 
     print_logger.info('==> Start testing')
@@ -113,6 +115,7 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--hrnet_model', type=str, default='./HRNet/pretrained/hrnetv2_pretrained.pth',
                         help='HRNet pretrained model')
+    parser.add_argument('--synthetic-checkpoint', help='Override the paired EfficientNet checkpoint')
     parser.add_argument('--ckpt_dir', type=str, help='Directory of checkpoint')
     parser.add_argument('-d', '--test_data', nargs='+', help='Test dataset')
     parser.add_argument('-c', '--compression', type=str, default='raw', help='Compression')

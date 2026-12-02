@@ -98,3 +98,21 @@ I only experimented on the FaceForensics++ dataset. Due to limited time, I did n
 | ---------- | -------------- | --------------- | ---------------- |-----------------|-----------------|
 | Face X-ray | Blended Images | 99.252          | 96.276           | 98.666          | 96.408          |
 
+
+## Training and scoring both detectors
+
+Run the normal Face-X-Ray training command with an additional
+`--synthetic-data PATH` pointing to a training folder containing `real/` and
+`synthetic/`. Generator-specific subfolders can sit inside `synthetic/`.
+EfficientNet-B0 starts from ImageNet weights and fine-tunes for ten epochs
+using an 80/20 training/validation split. Its preprocessing resizes RGB images
+to 256 by 256 before taking a 224-pixel crop. Keep test images outside this folder.
+The run directory contains both the best EfficientNet checkpoint and the Face-X-Ray
+checkpoint. Face-X-Ray training uses its usual mask and classification losses.
+Validation, evaluation and video prediction use the larger of the two per-image
+fake probabilities. The displayed mask comes from Face-X-Ray.
+
+Pass that run directory to `evaluate.py --ckpt_dir` or
+`detect_video.py --ckpt_dir` with the usual dataset or video arguments.
+For an existing Face-X-Ray checkpoint, `--synthetic-checkpoint PATH` selects a
+separately trained EfficientNet-B0 state dictionary.

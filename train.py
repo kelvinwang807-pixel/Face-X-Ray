@@ -5,6 +5,7 @@ from torch.optim import lr_scheduler
 from config import cfg, update_config
 from dataset import get_train_loader, get_val_loader
 from HRNet import get_net
+from synthetic_detector import CHECKPOINT, load_combined, train_synthetic
 from tqdm import tqdm
 from torchmetrics import AUROC
 import argparse
@@ -29,6 +30,8 @@ def parse_args():
     parser.add_argument('-r', '--resume_dir', type=str,
                         help='The directory of checkpoint to resume')
 
+    parser.add_argument('--synthetic-data', default='train_data',
+                        help='ImageFolder containing real/ and synthetic/ training images')
     args = parser.parse_args()
     return args
 
@@ -156,6 +159,7 @@ def main(args):
     # 加载HRNet预训练模型
     print_logger.info('==> loading HRNet...')
     devices = try_all_gpus()
+    train_synthetic(args.synthetic_data, output_dir, devices[0])
     net = get_net(cfg_file='HRNet/hrnet_config/experiments/cls_hrnet_w18_sgd_lr5e-2_wd1e-4_bs32_x100.yaml',
                   devices=devices,
                   state_dict_path=args.hrnet_model)
@@ -207,6 +211,7 @@ def main(args):
     if sche_state_dict:
         scheduler.load_state_dict(sche_state_dict)
 
+    combined = load_combined(net, os.path.join(output_dir, CHECKPOINT), devices[0])
     epoch = start_epoch
     auc = AUROC(num_classes=2)
     # 训练+验证
@@ -221,7 +226,7 @@ def main(args):
         auc.reset()
 
         # 验证一轮
-        val_loss, val_auc, val_acc = validate(epoch, net, val_loader, criterion_mask, criterion_cls, auc)
+        val_loss, val_auc, val_acc = validate(epoch, combined, val_loader, criterion_mask, criterion_cls, auc)
         auc.reset()
         print_logger.info(f'==> Validate loss:{val_loss:.3f} AUC:{val_auc :.3f}')
 

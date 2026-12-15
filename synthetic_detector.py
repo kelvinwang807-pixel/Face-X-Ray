@@ -4,6 +4,7 @@ import torch
 from torch import nn
 from torch.utils.data import DataLoader, Subset
 from torchvision import datasets, models, transforms
+from swap_head import DEFAULT_HEAD, RUN_HEAD, SwapHead
 
 CHECKPOINT = "best_real_vs_synthetic_efficientnet_b0.pth"
 
@@ -62,29 +63,42 @@ def train_synthetic(root, output, device, epochs=10):
 
 
 class CombinedDetector(nn.Module):
-    def __init__(self, xray, synthetic):
+    def __init__(self, xray, synthetic, swap_head=None):
         super().__init__()
         self.xray = xray
         self.synthetic = synthetic
+        self.swap_head = swap_head
         self.resize = transforms.Resize((256, 256), antialias=True)
         self.crop = transforms.CenterCrop(224)
         self.normalize = transforms.Normalize([0.485, 0.456, 0.406], [0.229, 0.224, 0.225])
 
     def forward(self, images, synthetic_rgb=None):
         """images are HRNet inputs; synthetic_rgb may supply original RGB crops in [0,1]."""
-        mask, xray_logits = self.xray(images)
+        if self.swap_head is None:
+            mask, xray_logits = self.xray(images)
+            xray_margin = xray_logits[:, 1] - xray_logits[:, 0]
+        else:
+            mask, features = self.xray(images, return_features=True)
+            xray_margin = self.swap_head(features)
         rgb = images if synthetic_rgb is None else synthetic_rgb
         pixels = self.resize(rgb.mul(255).round().to(torch.uint8))
         inputs = self.normalize(self.crop(pixels).float().div(255))
         synthetic_logits = self.synthetic(inputs)
         # The binary fake probability is sigmoid(fake_logit - real_logit).
-        xray_margin = xray_logits[:, 1] - xray_logits[:, 0]
         synthetic_margin = synthetic_logits[:, 1] - synthetic_logits[:, 0]
         margin = torch.maximum(xray_margin, synthetic_margin)
         return mask, torch.stack((torch.zeros_like(margin), margin), dim=1)
 
 
-def load_combined(xray, checkpoint, device):
+def load_combined(xray, checkpoint, device, swap_checkpoint=DEFAULT_HEAD):
     synthetic = efficientnet()
     synthetic.load_state_dict(torch.load(checkpoint, map_location="cpu", weights_only=True))
-    return CombinedDetector(xray, synthetic).to(device).eval()
+    head = SwapHead(swap_checkpoint) if swap_checkpoint is not None else None
+    return CombinedDetector(xray, synthetic, head).to(device).eval()
+
+
+def load_for_inference(xray, args, device):
+    run = Path(args.ckpt_dir)
+    head = run / RUN_HEAD
+    return load_combined(xray, args.synthetic_checkpoint or run / CHECKPOINT, device,
+                         args.swap_head or (head if head.is_file() else DEFAULT_HEAD))

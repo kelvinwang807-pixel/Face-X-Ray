@@ -444,7 +444,7 @@ def get_val_loader(cfg):
     train_dataset = FFDataset(root_dir=cfg.DATA_DIR,
                               ff_use=cfg.DATASET.VAL_SET.FF_USE,
                               compression=cfg.DATASET.VAL_SET.COMPRESSION,
-                              type='train')
+                              type='val')
     return DataLoader(dataset=train_dataset,
                       batch_size=cfg.BATCH_SIZE,
                       shuffle=False,

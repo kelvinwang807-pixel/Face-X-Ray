@@ -109,10 +109,35 @@ using an 80/20 training/validation split. Its preprocessing resizes RGB images
 to 256 by 256 before taking a 224-pixel crop. Keep test images outside this folder.
 The run directory contains both the best EfficientNet checkpoint and the Face-X-Ray
 checkpoint. Face-X-Ray training uses its usual mask and classification losses.
-Validation, evaluation and video prediction use the larger of the two per-image
-fake probabilities. The displayed mask comes from Face-X-Ray.
+During backbone training, validation uses the original X-Ray classifier and
+EfficientNet. After selecting the best backbone, training freezes it for one
+extra pass over the training loader and fits a class-balanced logistic regression
+using the v3 L2 setting (0.001). The run saves `swap_head.pt` and reports final
+combined metrics on the validation split. This fit uses the configured training
+faces and augmentations. To train on actual FaceSwap samples, include
+`FaceSwap` in `DATASET.TRAIN_SET.FF_USE` in the experiment YAML.
+
+### Face-swap classifier
+
+The bundled [v3 classifier](https://github.com/Huypham251/Face-X-Ray-Improved/tree/bfcb3c3f6d1d1b051c698f6ad561c6af1b0baf7c)
+uses the original trained Face-X-Ray backbone from Resources. Its 543 inputs
+are channel means and maxima from all four HRNet branches, plus the X-Ray
+mask mean, brightest 1% mean and maximum. The checkpoint stores the feature
+normalization and logistic weights. Its feature names were converted to Python
+strings for safe loading with PyTorch.
+
+Evaluation and video prediction use the higher of the swap and EfficientNet
+fake probabilities at a 0.5 decision boundary. The mask comes from Face-X-Ray.
+Video frames are letterboxed to 512 pixels and JPEG-encoded at quality 75
+before taking the largest detected face's 2x context and the 256-pixel X-Ray
+window. EfficientNet gets the crop from the original frame. FaceForensics++
+evaluation uses the dataset's existing aligned windows.
 
 Pass that run directory to `evaluate.py --ckpt_dir` or
 `detect_video.py --ckpt_dir` with the usual dataset or video arguments.
 For an existing Face-X-Ray checkpoint, `--synthetic-checkpoint PATH` selects a
 separately trained EfficientNet-B0 state dictionary.
+The swap classifier is selected in this order: explicit `--swap-head PATH`,
+`swap_head.pt` in the run directory, then the bundled
+`checkpoints/feature_head/swap_classifier/head.pt`. Pair a custom backbone with
+the head fitted on its features.

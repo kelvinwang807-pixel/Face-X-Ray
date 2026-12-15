@@ -68,7 +68,7 @@ def load_checkpoint(path, devices):
     :param devices: devices列表
     :return: 模型参数字典、优化器参数字典、lr_sche字典、最佳auc、开始训练的轮次
     """
-    checkpoint = torch.load(path)
+    checkpoint = torch.load(path, map_location=devices[0])
     best_auc = checkpoint['best_auc']
     start_epoch = checkpoint['epoch'] + 1
 

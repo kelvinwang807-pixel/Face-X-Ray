@@ -2,7 +2,7 @@ from torch import nn
 import torch.nn.functional as F
 from dataset import get_test_loader
 from HRNet import get_net
-from synthetic_detector import CHECKPOINT, load_combined
+from synthetic_detector import load_for_inference
 from tqdm import tqdm
 import argparse
 import time
@@ -24,6 +24,7 @@ def test(model, test_loader, auc, criterion_cls, criterion_mask=None, lamb=100):
     """
 
     model.eval()
+    device = next(model.parameters()).device
 
     loss = AverageMeter('loss')
     acc_meter = AverageMeter('acc')
@@ -33,9 +34,9 @@ def test(model, test_loader, auc, criterion_cls, criterion_mask=None, lamb=100):
         for batch_idx, data in loop:
             if len(data) == 3:
                 (image, mask, cls_target) = data
-                image = image.cuda()
-                mask = mask.flatten().cuda()
-                cls_target = cls_target.flatten().cuda()
+                image = image.to(device)
+                mask = mask.flatten().to(device)
+                cls_target = cls_target.flatten().to(device)
                 mask_predict, cls_predict = model(image)
                 mask_predict = mask_predict.flatten()
 
@@ -45,8 +46,8 @@ def test(model, test_loader, auc, criterion_cls, criterion_mask=None, lamb=100):
 
             elif len(data) == 2:
                 (image, cls_target) = data
-                image = image.cuda()
-                cls_target = cls_target.flatten().cuda()
+                image = image.to(device)
+                cls_target = cls_target.flatten().to(device)
                 _, cls_predict = model(image)
                 loss_cur = criterion_cls(cls_predict, cls_target.long())
 
@@ -99,7 +100,7 @@ def main(args):
     print_logger.info(f'==> Loading best model from {checkpoint_file}')
     new_state_dict, _, _, best_auc, start_epoch = load_checkpoint(checkpoint_file, devices)
     net.load_state_dict(new_state_dict)
-    net = load_combined(net, args.synthetic_checkpoint or os.path.join(args.ckpt_dir, CHECKPOINT), devices[0])
+    net = load_for_inference(net, args, devices[0])
     print_logger.info(f'==> Loading best model success, best AUC:{best_auc:.3f}, epoch:{start_epoch - 1}')
 
     print_logger.info('==> Start testing')
@@ -115,6 +116,7 @@ def parse_args():
     parser = argparse.ArgumentParser()
     parser.add_argument('--hrnet_model', type=str, default='./HRNet/pretrained/hrnetv2_pretrained.pth',
                         help='HRNet pretrained model')
+    parser.add_argument('--swap-head', help='Override the run or bundled Face X-Ray swap classifier')
     parser.add_argument('--synthetic-checkpoint', help='Override the paired EfficientNet checkpoint')
     parser.add_argument('--ckpt_dir', type=str, help='Directory of checkpoint')
     parser.add_argument('-d', '--test_data', nargs='+', help='Test dataset')

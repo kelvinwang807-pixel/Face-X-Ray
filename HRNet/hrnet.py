@@ -18,6 +18,7 @@ import torch.nn.functional as F
 import torch._utils
 
 from .hrnet_config import config, update_config
+from swap_head import pool_features
 
 BN_MOMENTUM = 0.1
 logger = logging.getLogger(__name__)
@@ -542,7 +543,7 @@ class HRDetectNet(nn.Module):
         # self.fc = nn.Linear(1, 2)
         # self.softmax = nn.Softmax(dim=1)
 
-    def forward(self, x):
+    def forward(self, x, return_features=False):
         y_list = self.HRNet_layer(x)
         y = torch.cat((y_list[0], self.upsampling_2t(y_list[1])), dim=1)
         y = torch.cat((y, self.upsampling_4t(y_list[2])), dim=1)
@@ -552,6 +553,8 @@ class HRDetectNet(nn.Module):
         y = self.upsampling_4t(y)
         # b*1*256*256
         y = self.sigmoid(y)
+        if return_features:
+            return y, pool_features(y_list, y)
 
         # global pooling
         # cls = F.adaptive_avg_pool2d(y, (1, 1))

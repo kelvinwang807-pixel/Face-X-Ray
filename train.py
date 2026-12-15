@@ -5,6 +5,7 @@ from torch.optim import lr_scheduler
 from config import cfg, update_config
 from dataset import get_train_loader, get_val_loader
 from HRNet import get_net
+from swap_head import RUN_HEAD, SwapHead, fit_swap_head
 from synthetic_detector import CHECKPOINT, load_combined, train_synthetic
 from tqdm import tqdm
 from torchmetrics import AUROC
@@ -50,15 +51,16 @@ def train(cfg, epoch, model, train_loader, criterion_mask, criterion_cls, optimi
     :return: 平均loss、auc
     """
     model.train()
+    device = next(model.parameters()).device
     loop = tqdm(enumerate(train_loader), total=len(train_loader))
 
     loss = AverageMeter('loss')
     acc_meter = AverageMeter('acc')
 
     for batch_idx, (image, mask, cls_target) in loop:
-        image = image.cuda()
-        mask = mask.flatten().cuda()
-        cls_target = cls_target.flatten().cuda()
+        image = image.to(device)
+        mask = mask.flatten().to(device)
+        cls_target = cls_target.flatten().to(device)
 
         mask_predict, cls_predict = model(image)
         mask_predict = mask_predict.flatten()
@@ -107,6 +109,7 @@ def validate(epoch, model, val_loader, criterion_mask, criterion_cls, auc):
     """
 
     model.eval()
+    device = next(model.parameters()).device
 
     loss = AverageMeter('loss')
     acc_meter = AverageMeter('acc')
@@ -115,9 +118,9 @@ def validate(epoch, model, val_loader, criterion_mask, criterion_cls, auc):
 
     with torch.no_grad():
         for batch_idx, (image, mask, cls_target) in loop:
-            image = image.cuda()
-            mask = mask.flatten().cuda()
-            cls_target = cls_target.flatten().cuda()
+            image = image.to(device)
+            mask = mask.flatten().to(device)
+            cls_target = cls_target.flatten().to(device)
             mask_predict, cls_predict = model(image)
             mask_predict = mask_predict.flatten()
 
@@ -173,7 +176,8 @@ def main(args):
     train_loader = get_train_loader(cfg)
     val_loader = get_val_loader(cfg)
 
-    net.HRNet_layer.requires_grad_(False)
+    backbone = (net.module if isinstance(net, nn.DataParallel) else net).HRNet_layer
+    backbone.requires_grad_(False)
     optimizer = optim.Adam(params=filter(lambda p: p.requires_grad, net.parameters()),
                            lr=cfg.TRAIN.LR)
     scheduler = lr_scheduler.MultiStepLR(optimizer=optimizer,
@@ -184,7 +188,7 @@ def main(args):
     criterion_cls = nn.CrossEntropyLoss()
 
     start_epoch = 1
-    best_auc = 0.0
+    best_auc = float("-inf")
     optim_state_dict = None
     sche_state_dict = None
 
@@ -202,8 +206,8 @@ def main(args):
     if start_epoch > cfg.TRAIN.WARM_UP_EPOCHS:
         print_logger.info('==> Warm up end, unfreezing all layers')
         freeze = False
-        net.HRNet_layer.requires_grad_(True)
-        optimizer.add_param_group({'params': net.HRNet_layer.parameters()})
+        backbone.requires_grad_(True)
+        optimizer.add_param_group({'params': backbone.parameters()})
 
     # 检查点中优化器、lr_sche的参数
     if optim_state_dict:
@@ -211,7 +215,8 @@ def main(args):
     if sche_state_dict:
         scheduler.load_state_dict(sche_state_dict)
 
-    combined = load_combined(net, os.path.join(output_dir, CHECKPOINT), devices[0])
+    # The feature head must be fitted after the backbone stops changing.
+    combined = load_combined(net, os.path.join(output_dir, CHECKPOINT), devices[0], swap_checkpoint=None)
     epoch = start_epoch
     auc = AUROC(num_classes=2)
     # 训练+验证
@@ -241,8 +246,8 @@ def main(args):
         if epoch > cfg.TRAIN.WARM_UP_EPOCHS and freeze:
             # warmup结束，解冻
             print_logger.info('==> Warm up end, unfreezing all layers')
-            net.HRNet_layer.requires_grad_(True)
-            optimizer.add_param_group({'params': net.HRNet_layer.parameters()})
+            backbone.requires_grad_(True)
+            optimizer.add_param_group({'params': backbone.parameters()})
             freeze = False
 
         save_checkpoint({
@@ -252,6 +257,15 @@ def main(args):
             'optimizer': optimizer.state_dict(),
             'scheduler': scheduler.state_dict()
         }, is_best, output_dir)
+
+    best_path = os.path.join(output_dir, 'best_model.pth.tar')
+    if os.path.isfile(best_path):
+        print_logger.info('Fitting swap classifier on the frozen best Face X-Ray model')
+        net.load_state_dict(load_checkpoint(best_path, devices)[0])
+        fit_swap_head(net, train_loader, devices[0], os.path.join(output_dir, RUN_HEAD))
+        combined.swap_head = SwapHead(os.path.join(output_dir, RUN_HEAD)).to(devices[0])
+        _, val_auc, val_acc = validate(epoch - 1, combined, val_loader, criterion_mask, criterion_cls, auc)
+        print_logger.info(f'Swap head + EfficientNet validation AUC {val_auc:.3f}, accuracy {val_acc:.3f}')
 
 
 if __name__ == '__main__':
